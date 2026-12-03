@@ -1,0 +1,17 @@
+<resources>
+    <color name="bg">#FF0B0D10</color>
+    <color name="surface">#FF0F1318</color>
+    <color name="surface2">#FF171D24</color>
+    <color name="fg">#FFE6EDF3</color>
+    <color name="fg_dim">#FF8B98A5</color>
+    <color name="accent">#FF7DD3FC</color>
+    <color name="accent_dark">#FF11324A</color>
+    <color name="on_accent_dark">#FFD6F1FF</color>
+    <color name="green_bg">#FF14361F</color>
+    <color name="green_fg">#FFD2F7DE</color>
+    <color name="err_bg">#FF3B1219</color>
+    <color name="err_fg">#FFFFDAD6</color>
+    <color name="line">#FF232C35</color>
+    <color name="ok">#FF4ADE80</color>
+    <color name="bad">#FFF87171</color>
+</resources>

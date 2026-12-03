@@ -10,43 +10,7 @@
         android:orientation="vertical"
         android:padding="14dp">
 
-        <TextView style="@style/SectionTitle" android:text="Bridge" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="6dp">
-
-            <EditText
-                android:id="@+id/hostField"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1.6"
-                android:background="@drawable/bg_input"
-                android:hint="host"
-                android:inputType="text"
-                android:padding="10dp"
-                android:singleLine="true"
-                android:textColor="@color/fg"
-                android:textColorHint="@color/fg_dim"
-                android:textSize="12sp" />
-
-            <EditText
-                android:id="@+id/portField"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginLeft="8dp"
-                android:background="@drawable/bg_input"
-                android:hint="port"
-                android:inputType="number"
-                android:padding="10dp"
-                android:singleLine="true"
-                android:textColor="@color/fg"
-                android:textColorHint="@color/fg_dim"
-                android:textSize="12sp" />
-        </LinearLayout>
+        <TextView style="@style/SectionTitle" android:text="Runtime" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -57,70 +21,33 @@
             <TextView
                 android:id="@+id/saveBtn"
                 style="@style/ChipOn"
-                android:text="Save &amp; connect" />
+                android:text="Install runtime" />
 
             <TextView
                 android:id="@+id/updateBtn"
                 style="@style/Chip"
-                android:text="Check update" />
-        </LinearLayout>
-
-        <View style="@style/Hr" />
-
-        <TextView style="@style/SectionTitle" android:text="One-time setup" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="8dp">
-
-            <TextView
-                android:id="@+id/oneTapSetup"
-                style="@style/ChipOn"
-                android:text="Set up in one tap" />
-
-            <TextView
-                android:id="@+id/getTermux"
-                style="@style/Chip"
-                android:text="Get Termux" />
+                android:text="Check agents" />
         </LinearLayout>
 
         <TextView
+            android:id="@+id/runtimeStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingTop="4dp"
-            android:text="agy has no Android build. It runs as a Linux arm64 binary inside a Debian userland that Termux manages, and this app talks to it over 127.0.0.1."
-            android:textColor="@color/fg_dim"
-            android:textSize="11sp" />
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_input"
+            android:fontFamily="monospace"
+            android:padding="10dp"
+            android:text="Runtime not installed"
+            android:textColor="@color/fg"
+            android:textSize="10sp" />
 
         <TextView
             android:id="@+id/setupSteps"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_input"
-            android:fontFamily="monospace"
-            android:padding="10dp"
-            android:textColor="@color/fg"
-            android:textSize="10sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="8dp">
-
-            <TextView
-                android:id="@+id/copySetup"
-                style="@style/Chip"
-                android:text="Copy setup" />
-
-            <TextView
-                android:id="@+id/openTermux"
-                style="@style/Chip"
-                android:text="Open Termux" />
-        </LinearLayout>
+            android:layout_marginTop="8dp"
+            android:textColor="@color/fg_dim"
+            android:textSize="11sp" />
 
         <View style="@style/Hr" />
 

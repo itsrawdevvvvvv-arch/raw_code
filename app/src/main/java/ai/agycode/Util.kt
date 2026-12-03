@@ -1,10 +1,10 @@
-package com.devverma.agymobile
+package ai.agycode
 
 import android.content.Context
 import android.os.Build
 
-const val BUILD_STAMP = "2.0 · build 2026-12-03"
-const val BOOTSTRAP = "bash ~/agy-mobile/start-bridge.sh"
+const val BUILD_STAMP = "3.0 · build 2026-12-03"
+const val BOOTSTRAP = "Setup tab → Install runtime"
 
 data class Msg(val role: String, val text: String, val run: String)
 

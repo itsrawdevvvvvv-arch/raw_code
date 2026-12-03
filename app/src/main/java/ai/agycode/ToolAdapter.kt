@@ -1,4 +1,4 @@
-package com.devverma.agymobile
+package ai.agycode
 
 import android.content.Context
 import android.view.LayoutInflater

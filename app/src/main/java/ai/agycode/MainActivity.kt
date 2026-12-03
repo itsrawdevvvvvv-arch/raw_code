@@ -1,4 +1,4 @@
-package com.devverma.agymobile
+package ai.agycode
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -28,7 +28,7 @@ class MainActivity : Activity() {
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var bridge: BridgeClient
+    private lateinit var runtime: Runtime
     private lateinit var prefs: SharedPreferences
 
     private val messages = ArrayList<Msg>()
@@ -71,18 +71,15 @@ class MainActivity : Activity() {
     private lateinit var logScroll: ScrollView
     private lateinit var logText: TextView
     private lateinit var healthText: TextView
-    private lateinit var hostField: EditText
-    private lateinit var portField: EditText
+    private lateinit var runtimeStatus: TextView
+    private var runtimeBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         prefs = getSharedPreferences("agy", Context.MODE_PRIVATE)
-        bridge = BridgeClient(
-            prefs.getString("host", "127.0.0.1") ?: "127.0.0.1",
-            prefs.getInt("port", 8787),
-        )
+        runtime = Runtime(applicationContext)
         mode = prefs.getString("mode", "auto") ?: "auto"
         followUp = prefs.getBoolean("follow", true)
         agent = prefs.getString("agent", "agy") ?: "agy"
@@ -175,13 +172,10 @@ class MainActivity : Activity() {
     }
 
     private fun bindSetup(v: View) {
-        hostField = v.findViewById(R.id.hostField)
-        portField = v.findViewById(R.id.portField)
+        runtimeStatus = v.findViewById(R.id.runtimeStatus)
         healthText = v.findViewById(R.id.healthText)
         followSwitch2 = v.findViewById(R.id.followSwitch2)
 
-        hostField.setText(prefs.getString("host", "127.0.0.1"))
-        portField.setText(prefs.getInt("port", 8787).toString())
         v.findViewById<TextView>(R.id.setupSteps).text = SETUP_STEPS
         v.findViewById<TextView>(R.id.versionText).text = "Agy Mobile · $BUILD_STAMP"
         followSwitch2.isChecked = followUp
@@ -190,16 +184,17 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("follow", b).apply()
             followSwitch.isChecked = b
         }
-        v.findViewById<TextView>(R.id.saveBtn).setOnClickListener { saveEndpoint() }
-        v.findViewById<TextView>(R.id.updateBtn).setOnClickListener { checkUpdate() }
-        v.findViewById<TextView>(R.id.oneTapSetup).setOnClickListener { runSetupInTermux() }
-        v.findViewById<TextView>(R.id.getTermux).setOnClickListener {
-            openUrl("https://f-droid.org/packages/com.termux/")
+        v.findViewById<TextView>(R.id.saveBtn).setOnClickListener { installRuntime() }
+        v.findViewById<TextView>(R.id.updateBtn).setOnClickListener {
+            io.execute {
+                try {
+                    val list = runtime.agents()
+                    main.post { toast(list.joinToString(" · ") { "${it.name}: ${if (it.installed) "yes" else "no"}" }) }
+                } catch (e: Exception) {
+                    main.post { toast("agents: ${e.message}") }
+                }
+            }
         }
-        v.findViewById<TextView>(R.id.copySetup).setOnClickListener {
-            copyText("bash ~/agy-mobile/setup-termux.sh && bash ~/agy-mobile/start-bridge.sh")
-        }
-        v.findViewById<TextView>(R.id.openTermux).setOnClickListener { openTermux() }
         v.findViewById<TextView>(R.id.clearChat).setOnClickListener {
             messages.clear()
             flushUi()
@@ -250,7 +245,7 @@ class MainActivity : Activity() {
         updateAgentChips()
         io.execute {
             try {
-                val list = bridge.agents()
+                val list = runtime.agents()
                 val found = list.firstOrNull { it.id == id }
                 main.post {
                     if (found != null && !found.installed) {
@@ -278,7 +273,7 @@ class MainActivity : Activity() {
         toast("Starting sign-in for $agent…")
         io.execute {
             try {
-                bridge.login(agent)
+                runtime.login(agent)
             } catch (e: Exception) {
                 main.post { toast("sign-in: ${e.message}") }
             }
@@ -305,10 +300,10 @@ class MainActivity : Activity() {
         val t = Thread {
             while (!Thread.currentThread().isInterrupted) {
                 try {
-                    val h = bridge.health()
+                    val h = runtime.health()
                     main.post { onHealth(h) }
                     while (!Thread.currentThread().isInterrupted) {
-                        val (events, last) = bridge.events(since, 20)
+                        val (events, last) = runtime.events(since, 20)
                         if (last > since) since = last
                         if (events.isNotEmpty()) main.post { applyEvents(events) }
                     }
@@ -329,11 +324,16 @@ class MainActivity : Activity() {
     }
 
     private fun onHealth(h: Health) {
+        if (!h.ok) {
+            onOffline("runtime not installed")
+            return
+        }
         connected = true
         statusDot.setTextColor(c(R.color.ok))
         subtitle.text = if (h.agy) "bridge up · agy ${h.agyVersion}" else "bridge up · agy not found"
         banner.visibility = View.GONE
-        healthText.text = "workspace ${h.workspace} · proot ${h.proot} · agy ${h.agyVersion}"
+        healthText.text = "workspace ${h.workspace}\nagy ${h.agyVersion.ifBlank { "not installed" }}"
+        runtimeStatus.text = if (h.agy) "Runtime ready · agy installed" else "Runtime ready · no agent yet"
         if (toolAdapter.items.isEmpty()) loadCatalog()
     }
 
@@ -342,7 +342,11 @@ class MainActivity : Activity() {
         statusDot.setTextColor(c(R.color.bad))
         subtitle.text = "bridge offline"
         banner.visibility = View.VISIBLE
-        bannerTitle.text = "Bridge not reachable at ${bridge.host}:${bridge.port}"
+        bannerTitle.text = if (!runtime.installed) {
+            "Runtime not installed — open Setup"
+        } else {
+            "Runtime not responding"
+        }
         bannerMsg.text = reason
     }
 
@@ -417,7 +421,7 @@ class MainActivity : Activity() {
         val f = followUp
         io.execute {
             try {
-                activeRun = bridge.startRun(text, m, f, agent)
+                activeRun = runtime.startRun(text, m, f, agent)
             } catch (e: Exception) {
                 main.post {
                     messages.add(Msg("error", "could not start: ${e.message}", ""))
@@ -434,7 +438,7 @@ class MainActivity : Activity() {
         if (id.isEmpty()) return
         io.execute {
             try {
-                bridge.stopRun(id)
+                runtime.stopRun(id)
             } catch (e: Exception) {
                 main.post { toast("stop failed: ${e.message}") }
             }
@@ -466,7 +470,7 @@ class MainActivity : Activity() {
     private fun loadFiles(path: String) {
         io.execute {
             try {
-                val list = bridge.files(path)
+                val list = runtime.files(path)
                 main.post {
                     filePath = path
                     pathText.text = "/" + path
@@ -494,7 +498,7 @@ class MainActivity : Activity() {
         val path = if (filePath == ".") f.name else "$filePath/${f.name}"
         io.execute {
             try {
-                val text = bridge.fileText(path)
+                val text = runtime.fileText(path)
                 main.post { showFile(path, text) }
             } catch (e: Exception) {
                 main.post { toast("open: ${e.message}") }
@@ -522,7 +526,7 @@ class MainActivity : Activity() {
     private fun loadCatalog() {
         io.execute {
             try {
-                val list = bridge.catalog()
+                val list = runtime.catalog()
                 main.post {
                     toolAdapter.items.clear()
                     toolAdapter.items.addAll(list)
@@ -539,7 +543,7 @@ class MainActivity : Activity() {
         logText.text = "installing ${c.name}…\n"
         io.execute {
             try {
-                bridge.install(c.id)
+                runtime.install(c.id)
                 main.post { toast("started: ${c.name}") }
             } catch (e: Exception) {
                 main.post { toast("install: ${e.message}") }
@@ -556,22 +560,31 @@ class MainActivity : Activity() {
 
     // ---------- setup ----------
 
-    private fun saveEndpoint() {
-        val host = hostField.text.toString().trim().ifEmpty { "127.0.0.1" }
-        val port = portField.text.toString().toIntOrNull() ?: 8787
-        prefs.edit().putString("host", host).putInt("port", port).apply()
-        bridge.host = host
-        bridge.port = port
-        messages.clear()
-        flushUi()
-        reconnect()
-        toast("Connecting to $host:$port")
+    private fun installRuntime() {
+        if (runtimeBusy) return
+        runtimeBusy = true
+        runtimeStatus.text = "Starting…"
+        io.execute {
+            try {
+                runtime.install { msg, pct ->
+                    main.post { runtimeStatus.text = if (pct >= 0) "$msg $pct%" else msg }
+                }
+            } catch (t: Throwable) {
+                main.post { runtimeStatus.text = "Install failed: ${t.message}" }
+            } finally {
+                runtimeBusy = false
+                main.post {
+                    banner.visibility = if (runtime.installed) View.GONE else View.VISIBLE
+                    reconnect()
+                }
+            }
+        }
     }
 
     private fun checkUpdate() {
         io.execute {
             try {
-                val r = bridge.update()
+                val r = runtime.update()
                 main.post { toast(if (r.isBlank()) "no update published" else r.take(160)) }
             } catch (e: Exception) {
                 main.post { toast("update: ${e.message}") }
@@ -598,50 +611,16 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Asks Termux to run the setup script, so nothing has to be typed. */
-    private fun runSetupInTermux() {
-        val cmd = "bash ~/agy-mobile/setup-termux.sh"
-        val i = Intent().apply {
-            setClassName("com.termux", "com.termux.app.RunCommandService")
-            action = "com.termux.RUN_COMMAND"
-            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", cmd))
-            putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
-        }
-        try {
-            startService(i)
-            toast("Setup started in Termux")
-        } catch (e: Exception) {
-            copyText(cmd)
-            toast("Termux not ready — command copied")
-        }
-    }
-
-    private fun openTermux() {
-        val i = Intent(Intent.ACTION_MAIN).apply {
-            setClassName("com.termux", "com.termux.app.TermuxActivity")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            startActivity(i)
-        } catch (e: Exception) {
-            toast("Termux is not installed")
-        }
-    }
-
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     companion object {
         private const val SETUP_STEPS =
-            "1. Install Termux (F-Droid) — button above\n" +
-            "2. Copy setup-termux.sh + bridge.py into\n" +
-            "   ~/agy-mobile (any file manager)\n" +
-            "3. Tap \"Set up in one tap\"\n" +
-            "4. Tap Sign in — Chrome opens for Google\n" +
+            "1. Tap Install runtime — one download, about 33 MB.\n" +
+            "   It unpacks a Linux userland inside this app.\n" +
+            "2. Open Tools and install Antigravity.\n" +
+            "3. Tap Sign in in the chat tab. Chrome opens\n" +
+            "   for your Google account.\n" +
             "\n" +
-            "Manual equivalent:\n" +
-            "  bash ~/agy-mobile/setup-termux.sh\n" +
-            "  bash ~/agy-mobile/start-bridge.sh"
+            "No Termux app, no commands."
     }
 }

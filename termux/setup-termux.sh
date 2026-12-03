@@ -8,7 +8,7 @@ pkg update -y
 pkg install -y proot-distro python curl termux-services
 
 echo "== 2/5 Debian userland =="
-if ! proot-distro list --installed 2>/dev/null | grep -q '^debian'; then
+if ! proot-distro list 2>/dev/null | grep -qi 'debian'; then
   proot-distro install debian
 fi
 proot-distro login debian -- bash -lc "apt-get update -qq && apt-get install -y curl ca-certificates git python3 nodejs npm >/dev/null"

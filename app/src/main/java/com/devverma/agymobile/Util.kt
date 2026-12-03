@@ -3,7 +3,7 @@ package com.devverma.agymobile
 import android.content.Context
 import android.os.Build
 
-const val BUILD_STAMP = "1.0 · build 2026-12-03"
+const val BUILD_STAMP = "2.0 · build 2026-12-03"
 const val BOOTSTRAP = "bash ~/agy-mobile/start-bridge.sh"
 
 data class Msg(val role: String, val text: String, val run: String)

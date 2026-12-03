@@ -20,6 +20,8 @@ data class FileEntry(val name: String, val dir: Boolean, val size: Long)
 
 data class CatalogItem(val id: String, val name: String, val kind: String, val desc: String)
 
+data class Agent(val id: String, val name: String, val auth: String, val installed: Boolean)
+
 /** Talks to bridge.py running in Termux on the same phone. */
 class BridgeClient(@Volatile var host: String, @Volatile var port: Int) {
 
@@ -77,12 +79,37 @@ class BridgeClient(@Volatile var host: String, @Volatile var port: Int) {
         return out to o.optLong("last", since)
     }
 
-    fun startRun(prompt: String, mode: String, followUp: Boolean): String {
+    fun startRun(prompt: String, mode: String, followUp: Boolean, agent: String): String {
         val body = JSONObject()
             .put("prompt", prompt)
             .put("mode", mode)
             .put("continue", followUp)
+            .put("agent", agent)
         return JSONObject(read(conn("/run", "POST", body.toString(), 25000))).optString("run")
+    }
+
+    /** Starts the agent's sign-in flow; the URL comes back as an `auth` event. */
+    fun login(agent: String): String {
+        val body = JSONObject().put("agent", agent)
+        return JSONObject(read(conn("/login", "POST", body.toString(), 25000))).optString("run")
+    }
+
+    fun agents(): List<Agent> {
+        val o = JSONObject(read(conn("/agents", "GET", null, 40000)))
+        val arr = o.optJSONArray("agents") ?: JSONArray()
+        val out = ArrayList<Agent>(arr.length())
+        for (i in 0 until arr.length()) {
+            val e = arr.getJSONObject(i)
+            out.add(
+                Agent(
+                    id = e.optString("id"),
+                    name = e.optString("name"),
+                    auth = e.optString("auth"),
+                    installed = e.optBoolean("installed"),
+                )
+            )
+        }
+        return out
     }
 
     fun stopRun(runId: String) {

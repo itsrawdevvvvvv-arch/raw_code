@@ -6,13 +6,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Switch
@@ -33,7 +37,11 @@ class MainActivity : Activity() {
     @Volatile private var activeRun = ""
     @Volatile private var connected = false
     private var mode = "auto"
+    private var agent = "agy"
     private var followUp = true
+    private var lastAuthUrl = ""
+    private val agentChips = HashMap<String, TextView>()
+    private lateinit var agentRow: LinearLayout
     private var filePath = "."
     private var pollThread: Thread? = null
     private var flushPending = false
@@ -77,6 +85,7 @@ class MainActivity : Activity() {
         )
         mode = prefs.getString("mode", "auto") ?: "auto"
         followUp = prefs.getBoolean("follow", true)
+        agent = prefs.getString("agent", "agy") ?: "agy"
 
         statusDot = findViewById(R.id.statusDot)
         subtitle = findViewById(R.id.subtitle)
@@ -125,6 +134,7 @@ class MainActivity : Activity() {
         banner = chatView.findViewById(R.id.banner)
         bannerTitle = chatView.findViewById(R.id.bannerTitle)
         bannerMsg = chatView.findViewById(R.id.bannerMsg)
+        banner.setOnClickListener { if (lastAuthUrl.isNotEmpty()) openUrl(lastAuthUrl) }
         followSwitch = chatView.findViewById(R.id.followSwitch)
         chipAuto = chatView.findViewById(R.id.chipAuto)
         chipDefault = chatView.findViewById(R.id.chipDefault)
@@ -141,6 +151,8 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("follow", b).apply()
             if (::followSwitch2.isInitialized) followSwitch2.isChecked = b
         }
+        agentRow = chatView.findViewById(R.id.agentRow)
+        buildAgentChips()
         chatView.findViewById<TextView>(R.id.bannerCopy).setOnClickListener { copyText(BOOTSTRAP) }
         updateChips()
         updateRunButtons()
@@ -180,6 +192,10 @@ class MainActivity : Activity() {
         }
         v.findViewById<TextView>(R.id.saveBtn).setOnClickListener { saveEndpoint() }
         v.findViewById<TextView>(R.id.updateBtn).setOnClickListener { checkUpdate() }
+        v.findViewById<TextView>(R.id.oneTapSetup).setOnClickListener { runSetupInTermux() }
+        v.findViewById<TextView>(R.id.getTermux).setOnClickListener {
+            openUrl("https://f-droid.org/packages/com.termux/")
+        }
         v.findViewById<TextView>(R.id.copySetup).setOnClickListener {
             copyText("bash ~/agy-mobile/setup-termux.sh && bash ~/agy-mobile/start-bridge.sh")
         }
@@ -190,6 +206,83 @@ class MainActivity : Activity() {
             toast("Chat cleared")
         }
         v.findViewById<TextView>(R.id.reconnectBtn).setOnClickListener { reconnect() }
+    }
+
+    private fun buildAgentChips() {
+        agentRow.removeAllViews()
+        agentChips.clear()
+        val defs = listOf(
+            Triple("agy", "Antigravity", R.color.accent),
+            Triple("claude", "Claude", R.color.accent),
+            Triple("codex", "Codex", R.color.accent),
+            Triple("opencode", "OpenCode", R.color.accent),
+        )
+        for ((id, label, _) in defs) {
+            val tv = TextView(this)
+            tv.text = label
+            tv.textSize = 11f
+            tv.setPadding(dp(12), dp(7), dp(12), dp(7))
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            lp.rightMargin = dp(6)
+            tv.layoutParams = lp
+            tv.setOnClickListener { setAgent(id) }
+            agentRow.addView(tv)
+            agentChips[id] = tv
+        }
+        val signIn = TextView(this)
+        signIn.text = "Sign in"
+        signIn.textSize = 11f
+        signIn.setTextColor(c(R.color.ok))
+        signIn.setPadding(dp(12), dp(7), dp(12), dp(7))
+        signIn.setOnClickListener { signIn() }
+        agentRow.addView(signIn)
+        updateAgentChips()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun setAgent(id: String) {
+        agent = id
+        prefs.edit().putString("agent", id).apply()
+        updateAgentChips()
+        io.execute {
+            try {
+                val list = bridge.agents()
+                val found = list.firstOrNull { it.id == id }
+                main.post {
+                    if (found != null && !found.installed) {
+                        toast("${found.name} is not installed yet — open Tools to add it")
+                    } else {
+                        toast("Agent: ${found?.name ?: id}")
+                    }
+                }
+            } catch (e: Exception) {
+                main.post { toast("agent: ${e.message}") }
+            }
+        }
+    }
+
+    private fun updateAgentChips() {
+        for ((id, chip) in agentChips) {
+            val on = id == agent
+            chip.setBackgroundResource(if (on) R.drawable.bg_chip_on else R.drawable.bg_chip)
+            chip.setTextColor(c(if (on) R.color.bg else R.color.fg_dim))
+        }
+    }
+
+    /** Runs the agent's sign-in flow; the auth URL arrives as an event and opens in Chrome. */
+    private fun signIn() {
+        toast("Starting sign-in for $agent…")
+        io.execute {
+            try {
+                bridge.login(agent)
+            } catch (e: Exception) {
+                main.post { toast("sign-in: ${e.message}") }
+            }
+        }
     }
 
     // ---------- tabs ----------
@@ -276,9 +369,12 @@ class MainActivity : Activity() {
                 "auth" -> {
                     messages.add(Msg("auth", e.text, e.run))
                     banner.visibility = View.VISIBLE
-                    bannerTitle.text = "Sign-in needed"
+                    bannerTitle.text = "Sign-in needed — tap to open"
                     bannerMsg.text = e.text
-                    copyText(e.text)
+                    if (e.text != lastAuthUrl) {
+                        lastAuthUrl = e.text
+                        openUrl(e.text)
+                    }
                     changed = true
                 }
                 "state" -> if (!running) {
@@ -321,7 +417,7 @@ class MainActivity : Activity() {
         val f = followUp
         io.execute {
             try {
-                activeRun = bridge.startRun(text, m, f)
+                activeRun = bridge.startRun(text, m, f, agent)
             } catch (e: Exception) {
                 main.post {
                     messages.add(Msg("error", "could not start: ${e.message}", ""))
@@ -491,6 +587,37 @@ class MainActivity : Activity() {
         toast("Copied")
     }
 
+    private fun openUrl(url: String) {
+        try {
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+        } catch (e: Exception) {
+            copyText(url)
+            toast("No browser found — URL copied")
+        }
+    }
+
+    /** Asks Termux to run the setup script, so nothing has to be typed. */
+    private fun runSetupInTermux() {
+        val cmd = "bash ~/agy-mobile/setup-termux.sh"
+        val i = Intent().apply {
+            setClassName("com.termux", "com.termux.app.RunCommandService")
+            action = "com.termux.RUN_COMMAND"
+            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", cmd))
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+        }
+        try {
+            startService(i)
+            toast("Setup started in Termux")
+        } catch (e: Exception) {
+            copyText(cmd)
+            toast("Termux not ready — command copied")
+        }
+    }
+
     private fun openTermux() {
         val i = Intent(Intent.ACTION_MAIN).apply {
             setClassName("com.termux", "com.termux.app.TermuxActivity")
@@ -507,12 +634,14 @@ class MainActivity : Activity() {
 
     companion object {
         private const val SETUP_STEPS =
-            "1. Install Termux (F-Droid)\n" +
-            "2. mkdir -p ~/agy-mobile\n" +
-            "   copy setup-termux.sh + bridge.py there\n" +
-            "3. bash ~/agy-mobile/setup-termux.sh\n" +
-            "4. bash ~/agy-mobile/start-bridge.sh\n" +
-            "5. proot-distro login debian -- agy\n" +
-            "   (sign in to Google once)"
+            "1. Install Termux (F-Droid) — button above\n" +
+            "2. Copy setup-termux.sh + bridge.py into\n" +
+            "   ~/agy-mobile (any file manager)\n" +
+            "3. Tap \"Set up in one tap\"\n" +
+            "4. Tap Sign in — Chrome opens for Google\n" +
+            "\n" +
+            "Manual equivalent:\n" +
+            "  bash ~/agy-mobile/setup-termux.sh\n" +
+            "  bash ~/agy-mobile/start-bridge.sh"
     }
 }

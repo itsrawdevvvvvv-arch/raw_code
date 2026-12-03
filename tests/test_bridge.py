@@ -20,16 +20,19 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STUB = """#!/usr/bin/env python3
-import json, sys, time
+import json, os, sys, time
+name = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
 if args and args[0] == "--version":
-    print("agy 9.9.9-stub"); sys.exit(0)
-prompt = ""
-if "-p" in args:
-    prompt = args[args.index("-p") + 1]
+    print(name + " 9.9.9-stub"); sys.exit(0)
+if not args:
+    # login mode: print a URL the way the real CLIs do
+    print("Open this URL to sign in: https://accounts.google.com/o/oauth2/auth?client_id=stub")
+    sys.exit(0)
+prompt = args[args.index("-p") + 1] if "-p" in args else (args[1] if len(args) > 1 else "")
 def out(o):
     print(json.dumps(o), flush=True)
-out({"type": "assistant", "text": "Reading the workspace..."})
+out({"type": "assistant", "text": name + " reading the workspace..."})
 time.sleep(0.1)
 out({"type": "tool_use", "name": "shell", "input": {"command": "ls"}})
 out({"type": "assistant", "text": "Created main.py for: " + prompt})
@@ -44,10 +47,11 @@ def main():
     bin_dir = os.path.join(tmp, "bin")
     os.makedirs(ws)
     os.makedirs(bin_dir)
-    stub = os.path.join(bin_dir, "agy")
-    with open(stub, "w") as f:
-        f.write(STUB)
-    os.chmod(stub, 0o755)
+    for name in ("agy", "claude", "codex", "opencode"):
+        stub = os.path.join(bin_dir, name)
+        with open(stub, "w") as f:
+            f.write(STUB)
+        os.chmod(stub, 0o755)
     with open(os.path.join(ws, "main.py"), "w") as f:
         f.write("print('hi')\n")
 
@@ -75,6 +79,14 @@ def main():
                                      headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=40) as r:
             return json.loads(r.read().decode())
+
+    def drain(cur):
+        """Consume events already queued so the next run's events are isolated."""
+        while True:
+            batch = get("/events?since=%d&timeout=1" % cur)["events"]
+            if not batch:
+                return cur
+            cur = batch[-1]["seq"]
 
     failures = []
 
@@ -126,6 +138,49 @@ def main():
         while time.time() < deadline and not os.path.isfile(os.path.join(ws, ".agy-skills", "skill-review.md")):
             time.sleep(0.2)
         check("skill install writes a file", os.path.isfile(os.path.join(ws, ".agy-skills", "skill-review.md")))
+
+        agents = get("/agents")["agents"]
+        ids = [a["id"] for a in agents]
+        check("four agents listed", sorted(ids) == ["agy", "claude", "codex", "opencode"], ids)
+        check("stub agents report installed", all(a["installed"] for a in agents), agents)
+
+        since = drain(since)
+        r2 = post("/run", {"prompt": "hello claude", "agent": "claude"})
+        check("claude run accepted", r2.get("agent") == "claude", r2)
+        seen2, since2 = [], since
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            batch = get("/events?since=%d&timeout=5" % since2)["events"]
+            for e in batch:
+                seen2.append(e)
+                since2 = e["seq"]
+            if any(e["type"] == "exit" for e in seen2):
+                break
+        since = since2
+        check("claude produced messages",
+              any(e["type"] == "message" and "claude" in e["text"] for e in seen2),
+              [e["text"] for e in seen2 if e["type"] == "message"])
+
+        since = drain(since)
+        post("/login", {"agent": "agy"})
+        seen3, since3 = [], since
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            batch = get("/events?since=%d&timeout=5" % since3)["events"]
+            for e in batch:
+                seen3.append(e)
+                since3 = e["seq"]
+            if any(e["type"] == "exit" for e in seen3):
+                break
+        since = since3
+        auth = [e["text"] for e in seen3 if e["type"] == "auth"]
+        check("login surfaces an auth URL", bool(auth) and auth[0].startswith("https://"), auth)
+
+        try:
+            post("/login", {"agent": "nope"})
+            check("unknown agent rejected", False)
+        except urllib.error.HTTPError as e:
+            check("unknown agent rejected", e.code == 400, e.code)
 
         try:
             post("/run", {"prompt": "   "})

@@ -50,6 +50,40 @@ SEQ = 0
 RUNS = {}
 MAX_EVENTS = 4000
 
+# Coding agents the bridge can drive. `run` is the headless command; {p} is the
+# quoted prompt. `login` is what to launch when the user wants to sign in.
+AGENTS = {
+    "agy": {
+        "name": "Antigravity",
+        "bin": "agy",
+        "run": "agy -p {p} --output-format stream-json",
+        "login": "agy",
+        "auth": "Google account",
+    },
+    "claude": {
+        "name": "Claude Code",
+        "bin": "claude",
+        "run": "claude -p {p} --output-format stream-json --verbose",
+        "login": "claude",
+        "auth": "Anthropic account",
+    },
+    "codex": {
+        "name": "Codex",
+        "bin": "codex",
+        "run": "codex exec {p} --json",
+        "login": "codex login",
+        "auth": "ChatGPT account",
+    },
+    "opencode": {
+        "name": "OpenCode",
+        "bin": "opencode",
+        "run": "opencode run {p}",
+        "login": "opencode auth login",
+        "auth": "any provider key",
+    },
+}
+DEFAULT_AGENT = "agy"
+
 CATALOG = [
     {"id": "python", "name": "Python toolchain", "kind": "package",
      "desc": "python3, pip and venv inside the Debian userland",
@@ -145,14 +179,21 @@ def handle_line(run_id, kind, line):
     emit(run_id, kind, line)
 
 
-def run_agent(run_id, prompt, mode, cont):
-    inner = "cd %s && agy -p %s --output-format stream-json" % (
-        shlex.quote(WORKSPACE), shlex.quote(prompt))
-    if cont:
-        inner += " -c"
-    if mode in ("auto", "plan", "accept-edits"):
-        inner += " --mode " + mode
-    emit(run_id, "state", "running (%s)" % mode)
+def agent_cmd(agent, prompt):
+    spec = AGENTS.get(agent) or AGENTS[DEFAULT_AGENT]
+    return spec["run"].format(p=shlex.quote(prompt))
+
+
+def run_agent(run_id, prompt, mode, cont, agent=DEFAULT_AGENT):
+    spec = AGENTS.get(agent) or AGENTS[DEFAULT_AGENT]
+    inner = "cd %s && %s" % (shlex.quote(WORKSPACE), agent_cmd(agent, prompt))
+    # Only the Antigravity CLI takes these extra flags.
+    if agent == "agy":
+        if cont:
+            inner += " -c"
+        if mode in ("auto", "plan", "accept-edits"):
+            inner += " --mode " + mode
+    emit(run_id, "state", "%s running (%s)" % (spec["name"], mode))
     try:
         proc = subprocess.Popen(debian(inner), stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, bufsize=1)
@@ -179,6 +220,49 @@ def run_agent(run_id, prompt, mode, cont):
     with LOCK:
         RUNS.pop(run_id, None)
     emit(run_id, "exit", str(rc))
+
+
+def run_login(run_id, agent):
+    spec = AGENTS.get(agent)
+    if spec is None:
+        emit(run_id, "error", "unknown agent: %s" % agent)
+        emit(run_id, "exit", "2")
+        return
+    emit(run_id, "state", "signing in to %s (%s)" % (spec["name"], spec["auth"]))
+    inner = spec["login"]
+    try:
+        proc = subprocess.Popen(debian(inner), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                stdin=subprocess.DEVNULL)
+    except FileNotFoundError as e:
+        emit(run_id, "error", "could not start: %s" % e)
+        emit(run_id, "exit", "127")
+        return
+    with LOCK:
+        RUNS[run_id] = proc
+    try:
+        for line in proc.stdout:
+            if line.strip():
+                handle_line(run_id, "stdout", line.rstrip("\n"))
+    except Exception as e:  # noqa: BLE001
+        emit(run_id, "error", "reader failed: %s" % e)
+    rc = proc.wait()
+    with LOCK:
+        RUNS.pop(run_id, None)
+    emit(run_id, "exit", str(rc))
+
+
+def agent_list():
+    out = []
+    for key, spec in AGENTS.items():
+        rc, _ = run_blocking("command -v %s" % shlex.quote(spec["bin"]), timeout=20)
+        out.append({
+            "id": key,
+            "name": spec["name"],
+            "auth": spec["auth"],
+            "installed": rc == 0,
+        })
+    return out
 
 
 def run_install(run_id, item):
@@ -325,6 +409,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(413, {"error": "file too large (%d bytes)" % size})
                 with open(full, "r", errors="replace") as f:
                     return self._send(200, {"path": q["path"][0], "size": size, "text": f.read()})
+            if u.path == "/agents":
+                return self._send(200, {"agents": agent_list(), "default": DEFAULT_AGENT})
             if u.path == "/resources":
                 return self._send(200, {"resources": catalog()})
             if u.path == "/update":
@@ -350,8 +436,17 @@ class Handler(BaseHTTPRequestHandler):
                 run_id = uuid.uuid4().hex[:12]
                 mode = str(body.get("mode", "default"))
                 cont = bool(body.get("continue", True))
-                threading.Thread(target=run_agent, args=(run_id, prompt, mode, cont), daemon=True).start()
-                return self._send(200, {"run": run_id})
+                agent = str(body.get("agent", DEFAULT_AGENT))
+                threading.Thread(target=run_agent, args=(run_id, prompt, mode, cont, agent),
+                                 daemon=True).start()
+                return self._send(200, {"run": run_id, "agent": agent})
+            if u.path == "/login":
+                agent = str(body.get("agent", DEFAULT_AGENT))
+                if agent not in AGENTS:
+                    return self._send(400, {"error": "unknown agent: " + agent})
+                run_id = uuid.uuid4().hex[:12]
+                threading.Thread(target=run_login, args=(run_id, agent), daemon=True).start()
+                return self._send(200, {"run": run_id, "agent": agent})
             if u.path == "/install":
                 rid = str(body.get("id", ""))
                 item = next((c for c in CATALOG if c["id"] == rid), None)

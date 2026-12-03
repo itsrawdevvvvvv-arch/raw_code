@@ -1,6 +1,8 @@
 # Agy Mobile — `raw_code`
 
-A Claude-Code-style coding agent for Android, driven by the **Google Antigravity CLI (`agy`)**.
+A Claude-Code-style coding workspace for Android, driving **four agents** — Antigravity
+(`agy`), Claude Code (`claude`), Codex (`codex`) and OpenCode (`opencode`) — from one
+chat UI, with Google sign-in that opens Chrome for you.
 
 The app is a thin, fast client: the agent runs on the phone itself, inside a Debian
 userland managed by Termux, and the app talks to it over `127.0.0.1`. Nothing is
@@ -81,14 +83,34 @@ button and an "Open Termux" shortcut.
 
 ---
 
+
+## Signing in
+
+Tap **Sign in** in the chat tab. The bridge runs the selected agent's login command,
+watches its output for an authorization URL, and emits it as an `auth` event; the app
+opens that URL in Chrome immediately, so you complete the Google (or Anthropic /
+ChatGPT) flow in the browser and come straight back. The URL is also kept in the
+banner, so you can tap to reopen it if the browser did not come to the front.
+
+The same mechanism works for every agent: `agy` uses your Google account, `claude`
+your Anthropic account, `codex` your ChatGPT account, and `opencode` any provider key.
+
+## One-tap setup
+
+`Set up in one tap` sends the setup script to Termux through its
+`RUN_COMMAND` service (`com.termux.RUN_COMMAND`), so you never type anything. It needs
+Termux installed once, with `allow-external-apps=true` in `~/.termux/termux.properties`.
+If the intent is refused, the app copies the equivalent shell command to the clipboard
+instead of failing silently.
+
 ## What the app does
 
 | Tab | |
 |---|---|
-| **Chat** | Prompt the agent; output streams in as message / tool / stderr bubbles. Mode chips: `auto`, `default`, `plan`. Follow-up toggle continues the previous conversation (`agy -c`). |
+| **Chat** | Pick an agent (Antigravity / Claude / Codex / OpenCode), then prompt it. Output streams in as message / tool / stderr bubbles. Mode chips (`auto`, `default`, `plan`) apply to Antigravity. **Sign in** starts the agent's login and opens the URL in Chrome. |
 | **Files** | Browse the agent's workspace, open any text file. |
 | **Tools** | On-demand resources: package toolchains and MCP servers the agent needs, installed into the Debian userland by the bridge. |
-| **Setup** | Bridge host/port, one-time setup steps, update check, build stamp. |
+| **Setup** | Bridge host/port, **one-tap setup**, "Get Termux", update check, build stamp. |
 
 ### On-demand resources
 
@@ -116,7 +138,9 @@ All endpoints are local, JSON, no auth (bind is `127.0.0.1` only).
 | Method | Path | |
 |---|---|---|
 | GET | `/health` | bridge version, whether `agy` resolves, workspace, proot flag |
-| POST | `/run` | `{prompt, mode, continue}` → `{run}`; streams events |
+| GET | `/agents` | the four agents, and whether each CLI is installed |
+| POST | `/run` | `{prompt, mode, continue, agent}` → `{run}`; streams events |
+| POST | `/login` | `{agent}` — start sign-in; the URL arrives as an `auth` event |
 | GET | `/events?since=N&timeout=20` | long-poll event feed: `state`, `message`, `tool`, `stdout`, `stderr`, `error`, `auth`, `exit` |
 | POST | `/stop` | `{run}` — kill a running agent |
 | GET | `/files?path=.` | directory listing (path-traversal guarded) |
@@ -161,9 +185,36 @@ The app is deliberately built to stay smooth on weak hardware:
 
 ---
 
+
+## Why the runtime is Termux-hosted
+
+Apps like [AntiGem](https://github.com/SantoshKurmi/antigem) bundle their own Linux
+environment instead of using the Termux app. That is a genuinely different engineering
+trade: they repackage Termux's own packages (GPLv3), and because those binaries carry
+`/data/data/com.termux/...` paths compiled into them, the app must ship under a
+10-character package name and rewrite `com.termux` inside every installed package,
+byte for byte.
+
+This project takes the lighter route on purpose — it targets 8–10 year old,
+low-storage phones:
+
+| | Termux-hosted (this app) | Fully embedded (AntiGem-style) |
+|---|---|---|
+| APK size | ~86 KB | 100 MB+ |
+| Extra install | Termux app (once) | none |
+| Disk used | shared with Termux | own copy of the whole userland |
+| Runtime overhead | none (no proot for the app itself) | package rewriting, larger I/O |
+| Licence | MIT | GPLv3 (derived from Termux) |
+
+If you do want the embedded route, the work is: vendor `terminal-emulator` /
+`terminal-view`, extract a Termux bootstrap into app storage on first run, rename to a
+10-character package id, and rewrite paths in every binary. That is a multi-week native
+project, and it makes the app an order of magnitude heavier — which is exactly what this
+build avoids.
+
 ## Limitations
 
-- `agy` has **no Android build**; this depends on Termux + proot. If Google ships
+- All four CLIs have **no Android build**; this depends on Termux + proot. If Google ships
   an Android or arm64-native build, the bridge gets simpler but the app does not
   need to change.
 - Google sign-in is required for `agy`. The bridge detects the authorization URL
